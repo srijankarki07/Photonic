@@ -2,7 +2,7 @@ import { memo, type ReactNode } from "react";
 import { Film, Image as ImageIcon } from "lucide-react";
 import { cn } from "../lib/cn";
 import { formatBytes } from "../lib/format";
-import { mediaUrl } from "../lib/media";
+import { MediaPreview } from "./MediaPreview";
 import { StatusDot, type StatusTone } from "./StatusDot";
 
 export interface MediaRowProps {
@@ -28,12 +28,11 @@ function MediaRowComponent({
   trailing,
   onClick,
 }: MediaRowProps) {
-  const url = mediaType === "image" ? mediaUrl(absPath) : null;
   const Icon = mediaType === "video" ? Film : ImageIcon;
   const detail = [
-    parent,
-    typeof size === "number" ? formatBytes(size) : null,
     meta,
+    typeof size === "number" ? formatBytes(size) : null,
+    parent,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -44,16 +43,10 @@ function MediaRowComponent({
         <div className="absolute inset-0 grid place-items-center text-stone-500">
           <Icon className="size-4" strokeWidth={1.5} />
         </div>
-        {url && (
-          <img
-            src={url}
-            alt=""
-            loading="lazy"
-            decoding="async"
+        {mediaType === "image" && absPath && (
+          <MediaPreview
+            path={absPath}
             className="absolute inset-0 h-full w-full object-cover"
-            onError={(event) => {
-              event.currentTarget.style.display = "none";
-            }}
           />
         )}
       </div>

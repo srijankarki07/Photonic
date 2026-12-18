@@ -100,6 +100,7 @@ def test_recovery_marks_uploading_uncertain_and_resumes_pending(
                 mtime=uploading.stat().st_mtime,
                 file_id="file-uploading",
                 state="uploading",
+                bytes_completed=12,
             ),
             FileJob(
                 path="pending.jpg",
@@ -117,6 +118,9 @@ def test_recovery_marks_uploading_uncertain_and_resumes_pending(
     manager = JobManager(store=store, validation_wait=0)
     recovered = manager.get_job("recover-1")
     assert recovered["status"] == "interrupted"
+    assert recovered["uploadingFiles"] == 0
+    assert recovered["uncertainFiles"] == recovered["pendingFiles"] == 1
+    assert recovered["bytesCompleted"] == 12
     by_path = {item["path"]: item for item in recovered["files"]}
     assert by_path["uploading.jpg"]["state"] == "uncertain"
     assert by_path["uploading.jpg"]["code"] == "interrupted"
@@ -129,6 +133,8 @@ def test_recovery_marks_uploading_uncertain_and_resumes_pending(
     assert by_path["pending.jpg"]["state"] == "completed"
     assert by_path["uploading.jpg"]["state"] == "uncertain"
     assert final["status"] == "completed_with_failures"
+    assert final["completedFiles"] == final["uncertainFiles"] == 1
+    assert final["bytesCompleted"] == len(JPEG) + 12
     store.close()
 
 

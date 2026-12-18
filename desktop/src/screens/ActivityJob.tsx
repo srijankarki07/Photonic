@@ -12,7 +12,7 @@ import {
 import { Button } from "../components/ui";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Disclosure } from "../components/Disclosure";
-import { MediaRow } from "../components/MediaRow";
+import { MediaFiles } from "../components/MediaFiles";
 import { StatusDot } from "../components/StatusDot";
 import type { JobFile, JobSnapshot } from "../lib/engine/types";
 import { FILE_STATE, JOB_STATUS } from "../lib/jobLabels";
@@ -21,7 +21,6 @@ import {
   formatBytes,
   formatCount,
   formatSpeed,
-  parentFolder,
   relativeTime,
   shortenPath,
 } from "../lib/format";
@@ -64,12 +63,10 @@ export function ActivityJob({
   onResume: () => void;
   onReconnect: () => void;
 }) {
-  const [limit, setLimit] = useState(200);
   const [confirmUncertain, setConfirmUncertain] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
-    setLimit(200);
     setConfirmUncertain(false);
     setCopied(null);
   }, [job.id]);
@@ -80,20 +77,19 @@ export function ActivityJob({
   const canUncertain = !active && job.uncertainFiles > 0;
   const canResume = job.status === "interrupted" || job.status === "needs_auth";
   const processingVideos = job.processingVideos ?? 0;
-  const alreadyUploaded = job.files.filter(
-    (file) => file.code === "already_uploaded",
-  ).length;
-  const sorted = useMemo(
-    () =>
-      [...job.files].sort((left, right) => left.path.localeCompare(right.path)),
-    [job.files],
-  );
-  const visible = sorted.slice(0, limit);
-  const remaining = sorted.length - visible.length;
-  const keys = job.files.filter((file) => file.remoteId).slice(0, 20);
-  const rawErrors = job.files
-    .filter((file) => file.code && file.state !== "completed")
-    .slice(0, 20);
+  const { alreadyUploaded, keys, rawErrors } = useMemo(() => {
+    let alreadyUploaded = 0;
+    const keys: JobFile[] = [];
+    const rawErrors: JobFile[] = [];
+    for (const file of job.files) {
+      if (file.code === "already_uploaded") alreadyUploaded++;
+      if (file.remoteId && keys.length < 20) keys.push(file);
+      if (file.code && file.state !== "completed" && rawErrors.length < 20) {
+        rawErrors.push(file);
+      }
+    }
+    return { alreadyUploaded, keys, rawErrors };
+  }, [job.files]);
 
   async function copyKey(id: string, value: string) {
     try {
@@ -159,10 +155,7 @@ export function ActivityJob({
               {formatCount(job.totalFiles)} files ·{" "}
               {formatBytes(job.bytesCompleted)} of {formatBytes(job.totalBytes)}
               {active && (job.bytesPerSecond ?? 0) > 0 && (
-                <>
-                  {" "}
-                  · {formatSpeed(job.bytesPerSecond)}
-                </>
+                <> · {formatSpeed(job.bytesPerSecond)}</>
               )}
             </p>
           </div>
@@ -222,7 +215,11 @@ export function ActivityJob({
             </Button>
           )}
           {canRetry && (
-            <Button variant="secondary" size="sm" onClick={() => onRetry(false)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onRetry(false)}
+            >
               <RefreshCw className="size-3.5" />
               Retry failed
             </Button>
@@ -286,46 +283,23 @@ export function ActivityJob({
       )}
 
       <section className="mt-8">
-        <div className="flex items-center justify-between border-b border-white/[0.07] pb-3">
-          <h2 className="text-[14px] font-semibold text-stone-100">Files</h2>
-          <span className="text-[13px] tabular-nums text-stone-400">
-            {formatCount(job.totalFiles)} total
-          </span>
-        </div>
-        <div className="mt-1 divide-y divide-white/[0.05]">
-          {visible.map((file) => (
-            <MediaRow
-              key={file.fileId ?? file.path}
-              name={basename(file.path)}
-              parent={parentFolder(file.path)}
-              mediaType={file.mediaType}
-              absPath={file.absPath}
-              size={file.size}
-              meta={fileMeta(file)}
-              state={
-                file.code === "already_uploaded"
-                  ? { label: "Already in Google Photos", tone: "muted" }
-                  : FILE_STATE[file.state]
-              }
-            />
-          ))}
-        </div>
-        {remaining > 0 && (
-          <div className="mt-3 flex justify-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setLimit((current) => current + 200)}
-            >
-              Show 200 more
-            </Button>
-          </div>
-        )}
+        <MediaFiles
+          files={job.files}
+          total={job.totalFiles}
+          resetKey={job.id}
+          describe={(file) => ({
+            meta: fileMeta(file),
+            state:
+              file.code === "already_uploaded"
+                ? { label: "Already in Google Photos", tone: "muted" }
+                : FILE_STATE[file.state],
+          })}
+        />
         {job.filesTruncated && (
           <p className="mt-3 text-[12px] leading-relaxed text-stone-400">
             Showing the first {formatCount(job.files.length)} of{" "}
-            {formatCount(job.totalFiles)} files. Every file is still backed up;
-            choose a narrower folder to inspect the rest.
+            {formatCount(job.totalFiles)} files. Progress includes the entire
+            backup.
           </p>
         )}
       </section>

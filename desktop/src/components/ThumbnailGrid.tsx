@@ -1,6 +1,6 @@
 import { Film, Image as ImageIcon } from "lucide-react";
 import { cn } from "../lib/cn";
-import { mediaUrl } from "../lib/media";
+import { MediaPreview } from "./MediaPreview";
 
 export interface ThumbItem {
   absPath: string;
@@ -27,7 +27,6 @@ export function ThumbnailGrid({
       )}
     >
       {visible.map((item, index) => {
-        const url = item.mediaType === "image" ? mediaUrl(item.absPath) : null;
         const Icon = item.mediaType === "video" ? Film : ImageIcon;
         return (
           <div
@@ -40,16 +39,10 @@ export function ThumbnailGrid({
             <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-ink-800 to-ink-900 text-stone-700">
               <Icon className="size-5" strokeWidth={1.4} />
             </div>
-            {url && (
-              <img
-                src={url}
-                alt=""
-                loading={index < 4 ? "eager" : "lazy"}
-                decoding="async"
+            {item.mediaType === "image" && item.absPath && (
+              <MediaPreview
+                path={item.absPath}
                 className="absolute inset-0 h-full w-full object-cover"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
-                }}
               />
             )}
           </div>

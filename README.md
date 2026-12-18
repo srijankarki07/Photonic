@@ -369,8 +369,8 @@ Logs and data:
 - The sign-in must come from ReVanced Photos and microG. A safe desktop-only
   token path is unproven.
 - HEIC, RAW, and video thumbnails are placeholders in the webview.
-- Very large libraries are not fully virtualized. Snapshots cap at 2,000 file
-  rows while counts cover every file.
+- Review and Activity use virtualized grids and lists. Activity shows up to
+  2,000 file rows while progress covers the entire backup.
 - Two-way sync, cloud deletion, and rename propagation are intentionally out of
   scope.
 - The 0.1.0 builds are not code signed, and signed updates are not
