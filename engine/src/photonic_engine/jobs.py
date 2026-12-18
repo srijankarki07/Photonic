@@ -15,6 +15,7 @@ import os
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -206,45 +207,58 @@ class Job:
     speed_at: float | None = None
     speed_bytes: int = 0
 
-    def counts(self) -> dict:
-        completed = failed = uncertain = 0
-        skipped = retryable = uploading = pending = 0
-        total_bytes = 0
-        bytes_completed = 0
-        processing_videos = 0
+    _states: Counter[str] = field(default_factory=Counter, init=False)
+    _processing_videos: int = field(default=0, init=False)
+    _total_bytes: int = field(default=0, init=False)
+    bytes_completed: int = field(default=0, init=False)
+
+    def __post_init__(self) -> None:
+        # The reviewed list and sizes are fixed. Seed once, including for
+        # jobs loaded from SQLite, then update under the manager lock.
         for item in self.files:
-            state = item.state
-            if state == "completed":
-                completed += 1
-                if item.processing_hint:
-                    processing_videos += 1
-            elif state == "failed":
-                failed += 1
-            elif state == "uncertain":
-                uncertain += 1
-            elif state == "skipped":
-                skipped += 1
-            elif state == "retryable":
-                retryable += 1
-            elif state == "uploading":
-                uploading += 1
-            elif state in ("pending", "validating", "cancelled"):
-                pending += 1
-            total_bytes += item.size
-            bytes_completed += min(item.bytes_completed, item.size)
-        percent = round(100 * bytes_completed / total_bytes, 1) if total_bytes else 0.0
+            self._states[item.state] += 1
+            self._total_bytes += item.size
+            self.bytes_completed += min(item.bytes_completed, item.size)
+            if item.state == "completed" and item.processing_hint:
+                self._processing_videos += 1
+
+    def set_state(
+        self, item: FileJob, state: str, *, processing_hint: str | None = None
+    ) -> None:
+        self._states[item.state] -= 1
+        if item.state == "completed" and item.processing_hint:
+            self._processing_videos -= 1
+        item.state = state
+        item.processing_hint = processing_hint
+        self._states[state] += 1
+        if state == "completed" and processing_hint:
+            self._processing_videos += 1
+
+    def set_bytes(self, item: FileJob, completed: int) -> None:
+        previous = min(item.bytes_completed, item.size)
+        self.bytes_completed += min(completed, item.size) - previous
+        item.bytes_completed = completed
+
+    def counts(self) -> dict:
+        states = self._states
+        percent = (
+            round(100 * self.bytes_completed / self._total_bytes, 1)
+            if self._total_bytes else 0.0
+        )
         return {
             "totalFiles": len(self.files),
-            "completedFiles": completed,
-            "failedFiles": failed,
-            "uncertainFiles": uncertain,
-            "skippedFiles": skipped,
-            "retryableFiles": retryable,
-            "processingVideos": processing_videos,
-            "uploadingFiles": uploading,
-            "pendingFiles": pending,
-            "totalBytes": total_bytes,
-            "bytesCompleted": bytes_completed,
+            "completedFiles": states["completed"],
+            "failedFiles": states["failed"],
+            "uncertainFiles": states["uncertain"],
+            "skippedFiles": states["skipped"],
+            "retryableFiles": states["retryable"],
+            "processingVideos": self._processing_videos,
+            "uploadingFiles": states["uploading"],
+            "pendingFiles": (
+                states["pending"] + states["validating"] + states["cancelled"]
+            ),
+            "totalBytes": self._total_bytes,
+            "bytesCompleted": self.bytes_completed,
             "percent": min(percent, 100.0),
         }
 
@@ -318,7 +332,7 @@ class JobManager:
             changed = False
             for item in job.files:
                 if item.state == "uploading":
-                    item.state = "uncertain"
+                    job.set_state(item, "uncertain")
                     item.code = "interrupted"
                     item.error = (
                         "The app stopped while this file was uploading. "
@@ -328,7 +342,7 @@ class JobManager:
                     item.updated_at = _now()
                     changed = True
                 elif item.state == "validating":
-                    item.state = "pending"
+                    job.set_state(item, "pending")
                     item.updated_at = _now()
                     changed = True
             if job.status in ("uploading", "queued", "scanning", "cancelling"):
@@ -530,7 +544,7 @@ class JobManager:
                         with self._lock:
                             job.last_error = str(error)[:300]
                             if item.state in ("pending", "uploading"):
-                                item.state = "failed"
+                                job.set_state(item, "failed")
                                 item.code = "internal_error"
                                 item.error = "The upload worker hit an internal error."
                                 item.updated_at = _now()
@@ -593,15 +607,15 @@ class JobManager:
     ) -> None:
         with self._lock:
             if job.cancel_event.is_set():
-                item.state = "cancelled"
+                job.set_state(item, "cancelled")
                 item.updated_at = _now()
             elif job.needs_auth:
-                item.state = "failed"
+                job.set_state(item, "failed")
                 item.code = "auth_expired"
                 item.error = "Not attempted because the connection expired."
                 item.updated_at = _now()
             else:
-                item.state = "validating"
+                job.set_state(item, "validating")
                 item.phase = "validating"
                 item.code = None
                 item.error = None
@@ -623,7 +637,7 @@ class JobManager:
         )
         if not validation.ok:
             with self._lock:
-                item.state = validation.state
+                job.set_state(item, validation.state)
                 item.code = validation.code
                 item.error = validation.message
                 item.hint = validation.hint
@@ -647,7 +661,7 @@ class JobManager:
             item.fingerprint = file_fingerprint(item.abs_path)
         except OSError as error:
             with self._lock:
-                item.state = "failed"
+                job.set_state(item, "failed")
                 item.code = "file_missing"
                 item.error = "The file disappeared before it could be uploaded."
                 item.hint = str(error)
@@ -667,7 +681,7 @@ class JobManager:
         # would make deleted photos impossible to restore through Photonic.
         with self._lock:
             item.media_type = (validation.media_type or MediaType(item.media_type)).value
-            item.state = "uploading"
+            job.set_state(item, "uploading")
             item.phase = "uploading"
             item.attempts += 1
             item.updated_at = _now()
@@ -691,19 +705,18 @@ class JobManager:
                 # percentage jump backwards.
                 if phase in ("uploading", "finalizing", "complete", "skipped"):
                     limit = item.size or total
-                    item.bytes_completed = max(
-                        item.bytes_completed, min(completed, limit)
-                    )
+                    job.set_bytes(item, max(item.bytes_completed, min(completed, limit)))
                 item.bytes_total = total or item.size
                 item.updated_at = now
                 self._update_speed(job)
+                terminal = phase in ("complete", "skipped", "error")
+                if not terminal and now - last_emit < 0.25:
+                    return
+                last_emit = now
                 event = self._file_event(job, item)
                 progress = self._progress_event(job)
-            emit_this = now - last_emit >= 0.25 or phase in ("complete", "skipped", "error")
-            if emit_this:
-                last_emit = now
-                emit("file.updated", event)
-                emit("job.progress", progress)
+            emit("file.updated", event)
+            emit("job.progress", progress)
 
         def run_once() -> UploadResult:
             return upload_file(
@@ -732,7 +745,7 @@ class JobManager:
             delay = delays[retry_index]
             retry_index += 1
             with self._lock:
-                item.state = "retryable"
+                job.set_state(item, "retryable")
                 item.phase = "retrying"
                 item.code = result.error.code
                 item.error = result.error.message
@@ -747,7 +760,7 @@ class JobManager:
                 result = UploadResult(state="cancelled")
                 break
             with self._lock:
-                item.state = "uploading"
+                job.set_state(item, "uploading")
                 item.phase = "uploading"
                 item.code = None
                 item.error = None
@@ -770,19 +783,20 @@ class JobManager:
                 and result.error.recoverable
             ):
                 final_state = "retryable"
-            item.state = final_state
+            processing_hint = (
+                "remote_processing_possible"
+                if final_state == "completed" and item.media_type == "video"
+                else None
+            )
+            job.set_state(item, final_state, processing_hint=processing_hint)
             item.remote_id = result.media_key
             item.error = result.error.message if result.error else None
             item.code = result.error.code if result.error else result.code
             item.hint = result.error.hint if result.error else None
             item.updated_at = _now()
             if final_state in ("completed", "skipped"):
-                item.bytes_completed = item.size
+                job.set_bytes(item, item.size)
                 item.phase = "complete" if final_state == "completed" else "skipped"
-            if final_state == "completed" and item.media_type == "video":
-                item.processing_hint = "remote_processing_possible"
-            else:
-                item.processing_hint = None
             if result.error and result.error.code in ("auth_expired", "auth_scope"):
                 job.needs_auth = True
                 if not job.auth_event_emitted:
@@ -867,7 +881,7 @@ class JobManager:
         now = time.monotonic()
         if job.speed_at is not None and now - job.speed_at < 0.25:
             return
-        done = sum(min(item.bytes_completed, item.size) for item in job.files)
+        done = job.bytes_completed
         if job.speed_at is None:
             job.speed_at = now
             job.speed_bytes = done
@@ -924,13 +938,12 @@ class JobManager:
                 )
             for item in targets:
                 item.force = item.state == "uncertain"
-                item.state = "pending"
+                job.set_state(item, "pending")
                 item.error = None
                 item.code = None
                 item.hint = None
                 item.phase = None
-                item.processing_hint = None
-                item.bytes_completed = 0
+                job.set_bytes(item, 0)
                 item.updated_at = _now()
             job.status = "uploading"
             job.needs_auth = False
@@ -986,13 +999,12 @@ class JobManager:
                     hint="Retry uncertain files explicitly if needed.",
                 )
             for item in targets:
-                item.state = "pending"
+                job.set_state(item, "pending")
                 item.error = None
                 item.code = None
                 item.hint = None
                 item.phase = None
-                item.processing_hint = None
-                item.bytes_completed = 0
+                job.set_bytes(item, 0)
                 item.updated_at = _now()
             job.status = "uploading"
             job.needs_auth = False
@@ -1032,7 +1044,7 @@ class JobManager:
             job.updated_at = _now()
             for item in job.files:
                 if item.state in ("pending", "validating"):
-                    item.state = "cancelled"
+                    job.set_state(item, "cancelled")
                     item.updated_at = _now()
             snapshot = job.snapshot()
         self._persist_job(job)

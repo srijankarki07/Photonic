@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from photonic_engine.jobs import JobManager
+from photonic_engine.jobs import SNAPSHOT_FILE_LIMIT, FileJob, Job, JobManager
 from photonic_engine.protocol import EngineError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_gpmc.py"
@@ -45,12 +46,6 @@ def _wait(manager: JobManager, job_id: str, timeout: float = 10.0) -> dict:
 
 
 def test_snapshot_caps_the_file_list() -> None:
-    from photonic_engine.jobs import (
-        SNAPSHOT_FILE_LIMIT,
-        FileJob,
-        Job,
-    )
-
     files = [
         FileJob(
             file_id=str(index),
@@ -73,6 +68,39 @@ def test_snapshot_caps_the_file_list() -> None:
     assert snapshot["filesTruncated"] is True
     assert snapshot["totalFiles"] == SNAPSHOT_FILE_LIMIT + 5
     assert "files" not in job.summary()
+
+
+def test_progress_summaries_do_not_rescan_the_queue() -> None:
+    class FileList(list[FileJob]):
+        passes = 0
+
+        def __iter__(self) -> Iterator[FileJob]:
+            self.passes += 1
+            return super().__iter__()
+
+    files = FileList(
+        [
+            FileJob("a", "/a", 10, "image", state="uploading", bytes_completed=4),
+            FileJob("b", "/b", 20, "image", state="validating"),
+            FileJob("c", "/c", 10, "image", state="cancelled"),
+            FileJob(
+                "d", "/d", 10, "video",
+                state="completed",
+                bytes_completed=15,
+                remote_id="media-key",
+                processing_hint="remote_processing_possible",
+            ),
+        ]
+    )
+    job = Job("progress", "/", "timeline", None, files)
+    for _ in range(10):
+        summary = job.summary()
+        assert summary["pendingFiles"] == 2
+        assert summary["uploadingFiles"] == 1
+        assert summary["completedFiles"] == summary["processingVideos"] == 1
+        assert summary["bytesCompleted"] == 14
+        assert summary["percent"] == 28.0
+    assert files.passes <= 1
 
 
 def test_progress_reports_upload_speed(
@@ -172,6 +200,8 @@ def test_job_completes_with_events(
     assert final["status"] == "completed"
     assert final["completedFiles"] == 3
     assert final["failedFiles"] == 0
+    assert final["bytesCompleted"] == final["totalBytes"] == 3 * (len(JPEG) + 1)
+    assert final["pendingFiles"] == final["uploadingFiles"] == 0
     assert all(
         item["state"] == "completed" and item["remoteId"] for item in final["files"]
     )
@@ -271,6 +301,8 @@ def test_mime_mismatch_is_skipped_not_failed(
     assert by_path["bad.jpg"]["state"] == "skipped"
     assert by_path["bad.jpg"]["code"] == "unsupported_mime"
     assert final["failedFiles"] == 0
+    assert final["skippedFiles"] == 1
+    assert final["bytesCompleted"] == len(JPEG) + 1
 
 
 def test_multi_root_same_basename_gets_stable_file_ids(
@@ -332,25 +364,35 @@ def test_retry_uncertain_requires_explicit_flag(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     manager = JobManager(validation_wait=0)
-    (tmp_path / "a.jpg").write_bytes(JPEG)
+    (tmp_path / "a.jpg").write_bytes(JPEG.ljust(1000, b"\0"))
     monkeypatch.setenv("FAKE_GPMC_MODE", "silent")
 
+    progress = []
     snapshot = manager.start_upload(
-        root=str(tmp_path), auth_data=AUTH, emit=lambda _name, _data: None
+        root=str(tmp_path),
+        auth_data=AUTH,
+        emit=lambda name, data: progress.append(data) if name == "job.progress" else None,
     )
     first = _wait(manager, snapshot["id"])
     assert first["status"] == "completed_with_failures"
     assert first["files"][0]["state"] == "uncertain"
+    assert first["uncertainFiles"] == 1
+    assert first["bytesCompleted"] == 500
+    assert first["percent"] == 50.0
+    assert any(p["uploadingFiles"] == 1 and p["bytesCompleted"] == 500 for p in progress)
 
     with pytest.raises(EngineError) as caught:
         manager.retry_failed(snapshot["id"], AUTH)
     assert caught.value.code == "no_failed_files"
 
     monkeypatch.setenv("FAKE_GPMC_MODE", "complete")
-    manager.retry_failed(snapshot["id"], AUTH, include_uncertain=True)
+    reset = manager.retry_failed(snapshot["id"], AUTH, include_uncertain=True)
+    assert reset["pendingFiles"] == 1
+    assert reset["uncertainFiles"] == reset["bytesCompleted"] == 0
     second = _wait(manager, snapshot["id"])
     assert second["status"] == "completed"
     assert second["files"][0]["state"] == "completed"
+    assert second["bytesCompleted"] == 1000
 
 
 def test_resume_after_auth_failure(
