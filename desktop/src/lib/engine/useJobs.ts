@@ -41,6 +41,15 @@ export interface JobsState {
   clear: () => void;
 }
 
+// File paths are fixed for the life of a job. Sort each incoming snapshot
+// once and preserve its order as individual progress events arrive.
+function ordered(snapshot: JobSnapshot): JobSnapshot {
+  return {
+    ...snapshot,
+    files: [...snapshot.files].sort((a, b) => a.path.localeCompare(b.path)),
+  };
+}
+
 function isRecoverable(job: JobSummary): boolean {
   if (job.status === "interrupted") return true;
   if (job.status !== "needs_auth") return false;
@@ -68,7 +77,7 @@ export function useJobs(): JobsState {
     if (!id) return;
     try {
       const snapshot = await getJob(id);
-      if (jobIdRef.current === id) setJob(snapshot);
+      if (jobIdRef.current === id) setJob(ordered(snapshot));
     } catch (caught) {
       setError(toEngineError(caught));
     }
@@ -102,7 +111,7 @@ export function useJobs(): JobsState {
   const openJob = useCallback(async (jobId: string) => {
     try {
       const snapshot = await getJob(jobId);
-      setSelectedJob(snapshot);
+      setSelectedJob(ordered(snapshot));
       setError(null);
     } catch (caught) {
       setError(toEngineError(caught));
@@ -121,7 +130,7 @@ export function useJobs(): JobsState {
       try {
         const snapshot = await startUpload(request);
         jobIdRef.current = snapshot.id;
-        setJob(snapshot);
+        setJob(ordered(snapshot));
         setSelectedJob(null);
         // Events may have landed before the request resolved. Re-read the
         // authoritative state so a very fast job cannot leave the queue stale.
@@ -143,7 +152,7 @@ export function useJobs(): JobsState {
     if (!id) return;
     try {
       const snapshot = await cancelJob(id);
-      if (jobIdRef.current === id) setJob(snapshot);
+      if (jobIdRef.current === id) setJob(ordered(snapshot));
     } catch (caught) {
       setError(toEngineError(caught));
     }
@@ -164,7 +173,7 @@ export function useJobs(): JobsState {
       try {
         const snapshot = await retryFailedRequest(id, includeUncertain);
         jobIdRef.current = snapshot.id;
-        setJob(snapshot);
+        setJob(ordered(snapshot));
         setSelectedJob(null);
         setError(null);
         setAuthRequiredState(false);
@@ -183,7 +192,7 @@ export function useJobs(): JobsState {
       try {
         const snapshot = await resumeJobRequest(id);
         jobIdRef.current = snapshot.id;
-        setJob(snapshot);
+        setJob(ordered(snapshot));
         setSelectedJob(null);
         setError(null);
         setAuthRequiredState(false);
@@ -245,9 +254,11 @@ export function useJobs(): JobsState {
             update.fileId
               ? file.fileId === update.fileId
               : file.path === update.path;
-          const files = previous.files.map((file) =>
-            matches(file) ? { ...file, ...update } : file,
-          );
+          const index = previous.files.findIndex(matches);
+          // Events also arrive for files beyond the snapshot limit.
+          if (index === -1) return previous;
+          const files = previous.files.slice();
+          files[index] = { ...files[index], ...update };
           return { ...previous, files };
         });
         return;

@@ -80,20 +80,22 @@ export function ActivityJob({
   const canUncertain = !active && job.uncertainFiles > 0;
   const canResume = job.status === "interrupted" || job.status === "needs_auth";
   const processingVideos = job.processingVideos ?? 0;
-  const alreadyUploaded = job.files.filter(
-    (file) => file.code === "already_uploaded",
-  ).length;
-  const sorted = useMemo(
-    () =>
-      [...job.files].sort((left, right) => left.path.localeCompare(right.path)),
-    [job.files],
-  );
-  const visible = sorted.slice(0, limit);
-  const remaining = sorted.length - visible.length;
-  const keys = job.files.filter((file) => file.remoteId).slice(0, 20);
-  const rawErrors = job.files
-    .filter((file) => file.code && file.state !== "completed")
-    .slice(0, 20);
+  const { alreadyUploaded, keys, rawErrors } = useMemo(() => {
+    let alreadyUploaded = 0;
+    const keys: JobFile[] = [];
+    const rawErrors: JobFile[] = [];
+    for (const file of job.files) {
+      if (file.code === "already_uploaded") alreadyUploaded++;
+      if (file.remoteId && keys.length < 20) keys.push(file);
+      if (file.code && file.state !== "completed" && rawErrors.length < 20) {
+        rawErrors.push(file);
+      }
+    }
+    return { alreadyUploaded, keys, rawErrors };
+  }, [job.files]);
+
+  const visible = job.files.slice(0, limit);
+  const remaining = job.files.length - visible.length;
 
   async function copyKey(id: string, value: string) {
     try {
