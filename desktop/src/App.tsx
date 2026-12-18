@@ -620,7 +620,9 @@ function App() {
               onDismiss={() => setDismissedNotice(notice)}
             />
           )}
-        <main className="min-h-0 flex-1 overflow-y-auto">{flowContent}</main>
+        <main key={flow?.kind ?? section} className="min-h-0 flex-1 overflow-y-auto">
+          {flowContent}
+        </main>
       </div>
 
       {dragging && (
