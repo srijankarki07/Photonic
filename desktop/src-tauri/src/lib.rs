@@ -7,6 +7,7 @@ pub mod auth;
 mod commands;
 pub mod engine;
 mod media_scope;
+mod thumbnail;
 
 use auth::AuthManager;
 use engine::EngineManager;
@@ -49,6 +50,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            thumbnail::media_thumbnail,
             commands::engine_status,
             commands::engine_start,
             commands::engine_stop,
