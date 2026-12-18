@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   FolderOpen,
   History as HistoryIcon,
   Settings as SettingsIcon,
 } from "lucide-react";
+import { appendFiles, reviewSelection } from "./lib/review";
 import { cn } from "./lib/cn";
 import {
   clearHistory as clearHistoryRequest,
@@ -16,11 +17,7 @@ import { useAuth } from "./lib/engine/useAuth";
 import { useEngine } from "./lib/engine/useEngine";
 import { useJobs } from "./lib/engine/useJobs";
 import { pickFiles, pickFolders } from "./lib/native";
-import {
-  authNotice,
-  isAuthExpired,
-  type AuthNotice,
-} from "./lib/authExpiry";
+import { authNotice, isAuthExpired, type AuthNotice } from "./lib/authExpiry";
 import {
   CONSENT_VERSION,
   loadPreferences,
@@ -35,7 +32,7 @@ import { Toast, type ToastTone } from "./components/Toast";
 import { Button } from "./components/ui";
 import { TransparencyDialog } from "./components/TransparencyDialog";
 import { Backup } from "./screens/Backup";
-import { Review } from "./screens/Review";
+import { Review, type Destination } from "./screens/Review";
 import { Connect } from "./screens/Connect";
 import { Activity } from "./screens/Activity";
 import { Settings } from "./screens/Settings";
@@ -72,14 +69,29 @@ function App() {
 
   const [section, setSection] = useState<Section>("backup");
   const [flow, setFlow] = useState<Flow>(null);
-  const [scan, setScan] = useState<ScanResult | null>(null);
-  const [selection, setSelection] = useState<string[]>([]);
-  const [scanLabel, setScanLabel] = useState("");
+  const [original, setOriginal] = useState<ScanResult | null>(null);
+  const [sources, setSources] = useState<string[]>([]);
+  const [exclusions, setExclusions] = useState<string[]>([]);
+  const [destination, setDestination] = useState<Destination>({
+    policy: "timeline",
+    name: "",
+  });
+  const scanId = useRef(0);
+  const {
+    scan,
+    selection,
+    label: scanLabel,
+    folders,
+  } = useMemo(
+    () => reviewSelection(original, sources, exclusions),
+    [original, sources, exclusions],
+  );
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<EngineError | null>(null);
-  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(
-    null,
-  );
+  const [toast, setToast] = useState<{
+    message: string;
+    tone: ToastTone;
+  } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const [dismissedNotice, setDismissedNotice] = useState<AuthNotice | null>(
@@ -98,30 +110,38 @@ function App() {
     setOnboardingOpen(false);
   }, []);
 
+  const clearSelection = useCallback(() => {
+    // A scan may still be finishing in the engine. Discard its response.
+    scanId.current++;
+    setOriginal(null);
+    setSources([]);
+    setExclusions([]);
+    setScanError(null);
+    setScanning(false);
+    setFlow(null);
+    setSection("backup");
+  }, []);
+
   const runScan = useCallback(
     async (paths: string[]) => {
-      const unique = Array.from(
-        new Set(paths.map((path) => path.trim()).filter(Boolean)),
-      );
+      const unique = Array.from(new Set(paths.filter(Boolean)));
       if (unique.length === 0) return;
       if (onboardingOpen) markOnboardingSeen();
-      setSelection(unique);
-      setScanLabel(
-        unique.length === 1
-          ? unique[0]
-          : `${unique.length} selected locations`,
-      );
+      const id = ++scanId.current;
+      setExclusions([]);
+      setDestination({ policy: "timeline", name: "" });
+      setSources(unique);
       setFlow({ kind: "review" });
-      setScan(null);
+      setOriginal(null);
       setScanError(null);
       setScanning(true);
       try {
         const result = await scanSelection(unique);
-        setScan(result);
+        if (scanId.current === id) setOriginal(result);
       } catch (caught) {
-        setScanError(toEngineError(caught));
+        if (scanId.current === id) setScanError(toEngineError(caught));
       } finally {
-        setScanning(false);
+        if (scanId.current === id) setScanning(false);
       }
     },
     [onboardingOpen, markOnboardingSeen],
@@ -146,18 +166,32 @@ function App() {
   }, [runScan, notify]);
 
   const addFiles = useCallback(async () => {
+    if (!scan) return;
+    const current = scanId.current;
     try {
       const files = await pickFiles();
-      if (files?.length) await runScan([...selection, ...files]);
+      if (!files?.length || current !== scanId.current) return;
+      const id = ++scanId.current;
+      setScanning(true);
+      setFlow({ kind: "review" });
+      try {
+        const addition = await scanSelection(files);
+        if (scanId.current !== id) return;
+        setOriginal(appendFiles(scan, addition));
+        setSources(Array.from(new Set([...selection, ...files])));
+        setExclusions([]);
+      } finally {
+        if (scanId.current === id) setScanning(false);
+      }
     } catch (caught) {
       notify(toEngineError(caught).message, "danger");
     }
-  }, [selection, runScan, notify]);
+  }, [scan, selection, notify]);
 
   const retryScan = useCallback(() => {
-    if (selection.length) void runScan(selection);
+    if (sources.length) void runScan(sources);
     else void chooseFolder();
-  }, [selection, runScan, chooseFolder]);
+  }, [sources, runScan, chooseFolder]);
 
   const acceptConsent = useCallback(() => {
     const next = savePreferences({
@@ -199,7 +233,7 @@ function App() {
       policy: "timeline" | "per_job" | "per_folder",
       albumName: string | null,
     ): Promise<boolean> => {
-      if (selection.length === 0) {
+      if (!scan?.files.length || !selection.length) {
         notify("Choose folders or photos first.", "info");
         return false;
       }
@@ -215,13 +249,16 @@ function App() {
         return false;
       }
       if (isAuthExpired(auth.status, now)) {
-        notify("Your Google Photos sign-in expired. Reconnect to continue.", "info");
+        notify(
+          "Your Google Photos sign-in expired. Reconnect to continue.",
+          "info",
+        );
         setFlow({ kind: "connect", returnTo: "review" });
         return false;
       }
       const id = await jobs.start({
         paths: selection,
-        files: scan?.files.map((file) => ({
+        files: scan.files.map((file) => ({
           absPath: file.absPath,
           path: file.path,
           size: file.size,
@@ -235,9 +272,9 @@ function App() {
       if (id) {
         // The scan belonged to the upload that just started. Clearing it keeps
         // the Back up page from showing a stale "ready" list afterwards.
-        setScan(null);
-        setSelection([]);
-        setScanLabel("");
+        setOriginal(null);
+        setSources([]);
+        setExclusions([]);
         setSection("activity");
         setFlow(null);
         notify("Backup started.", "success");
@@ -442,9 +479,17 @@ function App() {
   const flowContent =
     flow?.kind === "review" ? (
       <Review
+        key={sources[0]}
         selection={selection}
+        destination={destination}
+        onDestination={setDestination}
+        folders={scanning ? [] : folders}
+        removedCount={(original?.mediaCount ?? 0) - (scan?.mediaCount ?? 0)}
+        onRemove={(path) => setExclusions((old) => [...old, path])}
+        onUndo={() => setExclusions((old) => old.slice(0, -1))}
+        onCancel={clearSelection}
         selectionLabel={scanLabel}
-        scan={scan}
+        scan={scanning ? null : scan}
         scanning={scanning}
         error={scanError}
         auth={auth}
@@ -467,7 +512,7 @@ function App() {
       <Transparency info={engine.info} onBack={() => setFlow(null)} />
     ) : section === "backup" ? (
       <Backup
-        scan={scan}
+        scan={scanning ? null : scan}
         scanning={scanning}
         selectionLabel={scanLabel}
         engineError={engine.error}
@@ -475,7 +520,8 @@ function App() {
         currentJob={jobs.job}
         recoveredCount={jobs.recovered.length}
         onChooseFolder={() => void chooseFolder()}
-        onChooseFiles={() => void chooseFiles()}
+        onChooseFiles={() => void (scan ? addFiles() : chooseFiles())}
+        onCancel={clearSelection}
         onReview={() => setFlow({ kind: "review" })}
         onConnect={() => openConnect(null)}
         onActivity={() => goSection("activity")}
@@ -522,7 +568,10 @@ function App() {
 
         <nav className="mt-3 space-y-1 px-3" aria-label="Main">
           {NAV.map((item) => {
-            const active = section === item.id && !flow;
+            const active =
+              flow?.kind === "review"
+                ? item.id === "backup"
+                : section === item.id && !flow;
             const showActivityDot = item.id === "activity" && activityAttention;
             return (
               <button
@@ -607,20 +656,21 @@ function App() {
       </aside>
 
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-        {notice &&
-          notice !== dismissedNotice &&
-          flow?.kind !== "connect" && (
-            <AuthBanner
-              notice={notice}
-              emailMasked={auth.status?.emailMasked}
-              onAction={() => {
-                if (notice === "reconnected") goSection("activity");
-                else openConnect(null);
-              }}
-              onDismiss={() => setDismissedNotice(notice)}
-            />
-          )}
-        <main key={flow?.kind ?? section} className="min-h-0 flex-1 overflow-y-auto">
+        {notice && notice !== dismissedNotice && flow?.kind !== "connect" && (
+          <AuthBanner
+            notice={notice}
+            emailMasked={auth.status?.emailMasked}
+            onAction={() => {
+              if (notice === "reconnected") goSection("activity");
+              else openConnect(null);
+            }}
+            onDismiss={() => setDismissedNotice(notice)}
+          />
+        )}
+        <main
+          key={flow?.kind ?? section}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
           {flowContent}
         </main>
       </div>

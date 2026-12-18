@@ -137,6 +137,13 @@ it("searches the whole review and keeps the upload selection intact", () => {
     <main>
       <Review
         selection={["/folder"]}
+        folders={["/folder"]}
+        onCancel={vi.fn()}
+        destination={{ policy: "timeline", name: "" }}
+        onDestination={vi.fn()}
+        removedCount={0}
+        onRemove={vi.fn()}
+        onUndo={vi.fn()}
         selectionLabel="folder"
         scan={scan}
         scanning={false}
