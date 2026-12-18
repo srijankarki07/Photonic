@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { useMemo, useState } from "react";
 import { Button, ErrorNotice, Spinner } from "../components/ui";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -274,7 +275,7 @@ export function Settings({
         <section className="surface-panel rounded-[16px] p-5">
           <h2 className="text-[15px] font-semibold text-stone-100">About</h2>
           <p className="mt-1.5 text-sm leading-relaxed text-stone-400">
-            Photonic 0.1.1 · an independent, local-first app. Not made by,
+            Photonic {version} · an independent, local-first app. Not made by,
             endorsed by, or supported by Google or the ReVanced project.
           </p>
         </section>

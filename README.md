@@ -9,8 +9,7 @@ per-file progress, retries and recovery, and a guided phone sign-in. Media goes
 directly from your computer to Google. There is no Photonic account, server, or
 telemetry.
 
-> **Status:** early public release. Version 0.1.0 ships as a `.deb` and an
-> AppImage from the [releases page](https://github.com/srijankarki07/Photonic/releases).
+> **Status:** development version 0.2.0. Find published builds on the [releases page](https://github.com/srijankarki07/Photonic/releases).
 > Uploads, recovery, live progress, history, and the guided sign-in have been
 > tested with a real phone and a 100+ file library. The builds are not code
 > signed and a clean-VM install test is still pending, so verify the published
@@ -90,8 +89,11 @@ card follows the current or last backup.
 
 **Review** shows a summary, skipped files with plain reasons, album options
 (Timeline, one album for this backup, or one album per folder), and the files
-in a thumbnail grid by default with a list toggle and search. Nothing uploads
-until Upload is pressed.
+in a thumbnail grid by default with a list toggle and search. Use the X on a
+file or selected folder to remove it from this backup. Undo restores the last
+removal. Back keeps the draft, while Cancel or Clear selection discards it.
+Originals stay on disk. Search only changes what you see. Upload uses the
+remaining items, including those outside the search results.
 
 ![Review screen with album options and the file grid](screenshots/review.webp)
 
@@ -148,10 +150,12 @@ The builds are not code signed yet, so your distribution or desktop may warn
 that the package is unverified. The checksum is the only integrity check for
 now; signed releases are planned.
 
+Replace the example version below with the version you downloaded.
+
 Debian or Ubuntu package:
 
 ```bash
-sudo apt install ./Photonic_0.1.0_amd64.deb
+sudo apt install ./Photonic_0.2.0_amd64.deb
 ```
 
 Then launch Photonic from the applications menu.
@@ -159,8 +163,8 @@ Then launch Photonic from the applications menu.
 AppImage:
 
 ```bash
-chmod +x Photonic_0.1.0_amd64.AppImage
-./Photonic_0.1.0_amd64.AppImage
+chmod +x Photonic_0.2.0_amd64.AppImage
+./Photonic_0.2.0_amd64.AppImage
 ```
 
 An AppImage is not installed by running it, so GNOME may show a generic gear
@@ -168,7 +172,7 @@ in the dock because it has no application entry to associate. Either install
 the `.deb`, or register the AppImage once:
 
 ```bash
-scripts/install-appimage-desktop.sh "$PWD/Photonic_0.1.0_amd64.AppImage"
+scripts/install-appimage-desktop.sh "$PWD/Photonic_0.2.0_amd64.AppImage"
 ```
 
 That script is in this repository. Download it directly if you only have the
@@ -177,7 +181,7 @@ AppImage:
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/srijankarki07/Photonic/main/scripts/install-appimage-desktop.sh
 chmod +x install-appimage-desktop.sh
-./install-appimage-desktop.sh "$PWD/Photonic_0.1.0_amd64.AppImage"
+./install-appimage-desktop.sh "$PWD/Photonic_0.2.0_amd64.AppImage"
 ```
 
 That writes a per-user desktop entry and hicolor icons. Launch Photonic from
@@ -349,7 +353,7 @@ Efficiency choices behind these numbers:
 | A file says Already in Google Photos | Google already has that content. Nothing was re-uploaded. |
 | A deleted photo is not re-uploaded | Empty Google Photos' Bin first. While an item is in the Bin, Google may still report it as present. |
 | A file is still being copied | Wait for the copy to finish, then retry. |
-| HEIC, RAW, or video tiles show a placeholder | The webview cannot decode those formats. The file still uploads normally. |
+| A thumbnail is missing | Check the file locally. HEIC, AVIF and JPEG XL previews depend on installed image loaders. System FFmpeg provides video previews and a fallback for missing image loaders. A missing preview does not remove the file from your backup. |
 | The AppImage prints a GStreamer appsink warning | Harmless. Photonic does not play media. |
 | The dock shows a gear icon for the AppImage | Register the AppImage with the desktop using the command in Install, or use the `.deb`. |
 | Something failed | Open Activity for per-file reasons, then use Settings, Advanced, Copy troubleshooting info. The output is redacted. |
@@ -368,12 +372,14 @@ Logs and data:
   at login are not implemented yet.
 - The sign-in must come from ReVanced Photos and microG. A safe desktop-only
   token path is unproven.
-- HEIC, RAW, and video thumbnails are placeholders in the webview.
+- RAW files, unsupported codecs and photos over 64 MiB or 64 megapixels
+  can show an icon. Video thumbnails need `/usr/bin/ffmpeg` and
+  `/usr/bin/timeout`. Preview data is cached only in memory.
 - Review and Activity use virtualized grids and lists. Activity shows up to
   2,000 file rows while progress covers the entire backup.
 - Two-way sync, cloud deletion, and rename propagation are intentionally out of
   scope.
-- The 0.1.0 builds are not code signed, and signed updates are not
+- Local builds are not code signed, and signed updates are not
   implemented. A clean-VM install and uninstall test is still pending.
 - Distribution packages are built locally or by the release workflow, not by a
   reproducible-build setup. Compare the published checksum if you build your
