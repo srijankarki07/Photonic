@@ -13,9 +13,11 @@ export const MediaTile = memo(function MediaTile(item: MediaRowProps) {
         <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-ink-800 to-ink-900 text-stone-500">
           <Icon className="size-6" strokeWidth={1.4} />
         </div>
-        {item.mediaType === "image" && item.absPath && (
+        {item.absPath && (
           <MediaPreview
             path={item.absPath}
+            size={item.size}
+            mtime={item.mtime}
             className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           />
         )}
@@ -25,6 +27,7 @@ export const MediaTile = memo(function MediaTile(item: MediaRowProps) {
             Video
           </span>
         )}
+        {item.trailing}
       </div>
       <figcaption className="mt-2 min-w-0">
         <p className="truncate text-[13px] font-medium text-stone-200">

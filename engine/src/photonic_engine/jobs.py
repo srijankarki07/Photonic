@@ -171,6 +171,7 @@ class FileJob:
             "fileId": self.file_id,
             "path": self.path,
             "absPath": self.abs_path,
+            "mtime": self.mtime,
             "size": self.size,
             "mediaType": self.media_type,
             "state": self.state,
@@ -412,7 +413,7 @@ class JobManager:
                 hint="Use timeline, per_job, or per_folder.",
             )
         validate_auth_data(auth_data)
-        if files:
+        if files is not None:
             file_jobs = _file_jobs_from_payload(files, max_files)
             if not file_jobs:
                 raise EngineError(

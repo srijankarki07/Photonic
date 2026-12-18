@@ -11,6 +11,7 @@ export interface MediaRowProps {
   mediaType: "image" | "video";
   absPath?: string;
   size?: number;
+  mtime?: number;
   meta?: string;
   state?: { label: string; tone: StatusTone };
   trailing?: ReactNode;
@@ -23,6 +24,7 @@ function MediaRowComponent({
   mediaType,
   absPath,
   size,
+  mtime,
   meta,
   state,
   trailing,
@@ -43,9 +45,11 @@ function MediaRowComponent({
         <div className="absolute inset-0 grid place-items-center text-stone-500">
           <Icon className="size-4" strokeWidth={1.5} />
         </div>
-        {mediaType === "image" && absPath && (
+        {absPath && (
           <MediaPreview
             path={absPath}
+            size={size}
+            mtime={mtime}
             className="absolute inset-0 h-full w-full object-cover"
           />
         )}
@@ -95,6 +99,7 @@ export const MediaRow = memo(
     previous.mediaType === next.mediaType &&
     previous.absPath === next.absPath &&
     previous.size === next.size &&
+    previous.mtime === next.mtime &&
     previous.meta === next.meta &&
     previous.state?.label === next.state?.label &&
     previous.state?.tone === next.state?.tone &&

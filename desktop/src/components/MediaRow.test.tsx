@@ -46,3 +46,43 @@ it("only requests bounded thumbnails and drops queued work when files scroll awa
     "data:image/jpeg;base64,new",
   );
 });
+
+it("reuses a finished thumbnail immediately after scrolling back", async () => {
+  vi.useFakeTimers();
+  const invoke = vi.fn(async () => "data:image/jpeg;base64,cached");
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const row = <MediaRow name="lake" absPath="/lake.heic" mediaType="image" />;
+  const { rerender } = render(row);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(screen.getByRole("presentation")).toBeVisible();
+  rerender(<></>);
+  rerender(row);
+  expect(screen.getByRole("presentation")).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("shares an in-flight decode across unmounts and retries transient failure", async () => {
+  vi.useFakeTimers();
+  let finish!: (src: string) => void;
+  const invoke = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  const row = <MediaRow name="movie" absPath="/movie.mov" mediaType="video" />;
+  const { rerender } = render(row);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(invoke).toHaveBeenCalledTimes(2);
+  rerender(<></>);
+  rerender(row);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await act(async () => finish("data:image/jpeg;base64,movie"));
+  expect(screen.getByRole("presentation")).toBeVisible();
+});

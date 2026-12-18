@@ -39,7 +39,7 @@ export function ThumbnailGrid({
             <div className="absolute inset-0 grid place-items-center bg-gradient-to-br from-ink-800 to-ink-900 text-stone-700">
               <Icon className="size-5" strokeWidth={1.4} />
             </div>
-            {item.mediaType === "image" && item.absPath && (
+            {item.absPath && (
               <MediaPreview
                 path={item.absPath}
                 className="absolute inset-0 h-full w-full object-cover"

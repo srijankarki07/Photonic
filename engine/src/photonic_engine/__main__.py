@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 
+from . import __version__
 from .binaries import engine_info
 from .protocol import EngineError
 from .rpc import serve
@@ -26,7 +27,7 @@ def _print(payload: dict, pretty: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="photonic-engine")
-    parser.add_argument("--version", action="version", version="photonic-engine 0.1.1")
+    parser.add_argument("--version", action="version", version=f"photonic-engine {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("serve", help="Speak NDJSON RPC over stdio (default)")

@@ -1,42 +1,36 @@
 import { useDeferredValue, useMemo, useState } from "react";
-import { ArrowLeft, FolderOpen, Images, Search } from "lucide-react";
+import {
+  ArrowLeft,
+  Folder,
+  FolderOpen,
+  Plus,
+  Search,
+  Undo2,
+  X,
+} from "lucide-react";
 import { Button, ErrorNotice } from "../components/ui";
-import { cn } from "../lib/cn";
 import { Disclosure } from "../components/Disclosure";
 import { MediaFiles } from "../components/MediaFiles";
-import { StatusDot } from "../components/StatusDot";
 import type { EngineError, ScanResult } from "../lib/engine/types";
 import type { AuthState } from "../lib/engine/useAuth";
 import { formatBytes, formatCount, shortenPath } from "../lib/format";
 import { skipReason } from "../lib/messages";
 import { isAuthExpired } from "../lib/authExpiry";
 
-type AlbumPolicy = "timeline" | "per_job" | "per_folder";
-
-const ALBUM_OPTIONS: Array<{
-  id: AlbumPolicy;
-  title: string;
-  detail: string;
-}> = [
-  {
-    id: "timeline",
-    title: "Timeline",
-    detail: "No album. Items appear in your normal library.",
-  },
-  {
-    id: "per_job",
-    title: "One album for this backup",
-    detail: "Everything goes into one album named after the folder.",
-  },
-  {
-    id: "per_folder",
-    title: "One album per folder",
-    detail: "Each immediate parent folder becomes an album.",
-  },
-];
+export type Destination = {
+  policy: "timeline" | "per_job" | "per_folder";
+  name: string;
+};
 
 export function Review({
   selection,
+  destination,
+  onDestination,
+  folders,
+  removedCount,
+  onRemove,
+  onCancel,
+  onUndo,
   selectionLabel,
   scan,
   scanning,
@@ -51,6 +45,13 @@ export function Review({
   onUpload,
 }: {
   selection: string[];
+  destination: Destination;
+  onDestination: (next: Destination) => void;
+  folders: string[];
+  removedCount: number;
+  onRemove: (path: string) => void;
+  onCancel: () => void;
+  onUndo: () => void;
   selectionLabel: string;
   scan: ScanResult | null;
   scanning: boolean;
@@ -62,17 +63,20 @@ export function Review({
   onRetry: () => void;
   onBack: () => void;
   onConnect: () => void;
-  onUpload: (policy: AlbumPolicy, albumName: string | null) => Promise<boolean>;
+  onUpload: (
+    policy: Destination["policy"],
+    albumName: string | null,
+  ) => Promise<boolean>;
 }) {
+  const [folderLimit, setFolderLimit] = useState(4);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
-  const [albumPolicy, setAlbumPolicy] = useState<AlbumPolicy>("timeline");
-  const [albumName, setAlbumName] = useState("");
+  const { policy: albumPolicy, name: albumName } = destination;
   const expired = isAuthExpired(auth.status);
   const connected = Boolean(auth.status?.connected) && !expired;
   const defaultAlbumName =
-    selection.length === 1
-      ? (selection[0].split("/").filter(Boolean).pop() ?? "")
+    folders.length === 1 && selection.length === 1
+      ? (folders[0].split("/").filter(Boolean).pop() ?? "")
       : "Photonic selection";
 
   const filtered = useMemo(() => {
@@ -89,38 +93,91 @@ export function Review({
   const videos = (scan?.files.length ?? 0) - photos;
   const warningCount = (scan?.skippedCount ?? 0) + (scan?.warnings.length ?? 0);
 
-  return (
-    <div className="mx-auto w-full max-w-4xl px-8 py-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] text-[13px] font-medium text-stone-400 transition hover:text-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-photon-400"
-      >
-        <ArrowLeft className="size-3.5" />
-        Back
-      </button>
+  const items = scan?.mediaCount ?? 0;
+  const count = `${formatCount(items)} ${items === 1 ? "item" : "items"}`;
+  const cancel = (
+    <Button onClick={onCancel} disabled={uploading}>
+      Cancel
+    </Button>
+  );
 
-      <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-[34px] leading-tight text-stone-50">Review</h1>
-          <p
-            className="mt-1.5 truncate font-mono text-[13px] text-stone-400"
-            title={selectionLabel}
-          >
-            {shortenPath(selectionLabel)}
-          </p>
-        </div>
-        <StatusDot
-          tone={expired ? "warn" : connected ? "good" : "muted"}
-          label={
-            expired
-              ? "Sign-in expired"
-              : connected
-                ? "Ready to upload"
-                : "Connect to upload"
-          }
-        />
+  return (
+    <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-8 pt-4">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={onBack}
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-[6px] text-[13px] font-medium text-stone-300 transition hover:text-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-photon-400"
+        >
+          <ArrowLeft className="size-4" />
+          Back
+        </button>
+        {(scanning || error) && cancel}
       </div>
+
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[34px] leading-tight text-stone-50">
+          Review backup
+        </h1>
+        {!scanning && !error && (
+          <div className="flex gap-2">
+            <Button size="sm" onClick={onChooseFiles} disabled={uploading}>
+              <Plus className="size-4" /> Add files
+            </Button>
+            <Button size="sm" onClick={onChooseFolder} disabled={uploading}>
+              <FolderOpen className="size-4" /> Change folders
+            </Button>
+          </div>
+        )}
+      </div>
+      {folders.length > 0 ? (
+        <div className="mt-1 flex max-h-28 flex-wrap items-center gap-x-4 overflow-y-auto py-1">
+          {folders.slice(0, folderLimit).map((path) => (
+            <div
+              key={path}
+              className="flex min-w-0 items-center gap-2 text-stone-300"
+            >
+              <Folder className="size-4 shrink-0" />
+              <span className="truncate font-mono text-[13px]" title={path}>
+                {shortenPath(path)}
+              </span>
+              <button
+                type="button"
+                disabled={uploading}
+                aria-label={`Remove folder ${path}`}
+                title="Remove folder from this backup"
+                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-stone-400 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-photon-400"
+                onClick={() => onRemove(path)}
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          ))}
+          {selection.length > folders.length && (
+            <span className="text-[13px] text-stone-400">
+              + {formatCount(selection.length - folders.length)} individual{" "}
+              {selection.length - folders.length === 1 ? "file" : "files"}
+            </span>
+          )}
+          {folders.length > folderLimit && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setFolderLimit(folderLimit + 20)}
+            >
+              Show more folders
+            </Button>
+          )}
+        </div>
+      ) : (
+        <p
+          className="mt-2 truncate font-mono text-[13px] text-stone-400"
+          title={selectionLabel}
+        >
+          {shortenPath(selectionLabel)}
+        </p>
+      )}
 
       {scanning && (
         <section className="mt-8">
@@ -167,18 +224,65 @@ export function Review({
 
       {!scanning && !error && scan && (
         <>
-          <div className="surface-panel mt-6 rounded-[14px] px-5 py-4">
-            <p className="text-[15px] font-medium tabular-nums text-stone-100">
-              {formatCount(photos)} photos · {formatCount(videos)} videos ·{" "}
-              {formatBytes(scan.totalBytes)} ·{" "}
-              {formatCount(scan.directoryCount)} folders
+          <div className="surface-panel mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[12px] px-4 py-3">
+            <p className="text-[14px] font-medium tabular-nums text-stone-100">
+              {formatCount(photos)} {photos === 1 ? "photo" : "photos"} ·{" "}
+              {formatCount(videos)} {videos === 1 ? "video" : "videos"} ·{" "}
+              {formatBytes(scan.totalBytes)}
             </p>
-            <p className="mt-1 text-[13px] text-stone-400">
-              Includes subfolders. Nothing has uploaded yet.
-              {scan.partial &&
-                " This is the first batch; choose a narrower folder for the rest."}
-            </p>
+            <label className="flex items-center gap-3 text-[13px] text-stone-300">
+              Destination
+              <select
+                value={albumPolicy}
+                disabled={uploading}
+                className="cursor-pointer rounded-[8px] border border-white/15 bg-ink-900 px-3 py-2 text-stone-100 hover:border-white/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-photon-400"
+                onChange={(event) => {
+                  const policy = event.currentTarget
+                    .value as Destination["policy"];
+                  onDestination({
+                    policy,
+                    name:
+                      policy === "per_job"
+                        ? albumName || defaultAlbumName
+                        : albumName,
+                  });
+                }}
+              >
+                <option value="timeline">Timeline</option>
+                <option value="per_job">One album</option>
+                <option value="per_folder">Album per folder</option>
+              </select>
+            </label>
+            {albumPolicy === "per_job" && (
+              <label className="flex w-full items-center gap-3 text-[13px] text-stone-300">
+                Album name
+                <input
+                  value={albumName}
+                  disabled={uploading}
+                  onChange={(event) =>
+                    onDestination({
+                      ...destination,
+                      name: event.currentTarget.value,
+                    })
+                  }
+                  placeholder={defaultAlbumName || "Vacation 2026"}
+                  maxLength={120}
+                  className="min-w-0 flex-1 rounded-[8px] border border-white/15 bg-ink-900 px-3 py-2 text-sm text-stone-100 outline-none placeholder:text-stone-400 focus:border-photon-400 focus:ring-2 focus:ring-photon-400/20"
+                />
+              </label>
+            )}
+            {albumPolicy === "per_folder" && (
+              <p className="w-full text-[13px] text-stone-300">
+                Each file goes into an album named after its parent folder.
+              </p>
+            )}
           </div>
+          {scan.partial && (
+            <p role="status" className="mt-3 text-sm text-photon-300">
+              Only the first batch is shown. Choose a smaller folder to review
+              the rest.
+            </p>
+          )}
 
           {warningCount > 0 && (
             <div className="mt-4 rounded-[14px] border border-white/[0.08] bg-white/[0.025] px-4 py-1">
@@ -223,139 +327,94 @@ export function Review({
             </div>
           )}
 
-          <section className="mt-7">
-            <h2 className="text-[14px] font-semibold text-stone-100">
-              Where should these go?
-            </h2>
-            <div className="mt-2.5 space-y-2">
-              {ALBUM_OPTIONS.map((option) => {
-                const selected = albumPolicy === option.id;
-                return (
-                  <label
-                    key={option.id}
-                    className={cn(
-                      "flex cursor-pointer items-start gap-3.5 rounded-[12px] border px-4 py-3.5 transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-photon-400",
-                      selected
-                        ? "border-photon-400/35 bg-photon-400/[0.07]"
-                        : "border-white/[0.07] bg-ink-900/55 hover:border-white/[0.13] hover:bg-ink-850/70",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="album-policy"
-                      value={option.id}
-                      checked={selected}
-                      onChange={() => {
-                        setAlbumPolicy(option.id);
-                        if (option.id === "per_job" && !albumName) {
-                          setAlbumName(defaultAlbumName);
-                        }
-                      }}
-                      className="mt-0.5 size-4 accent-photon-400"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium text-stone-100">
-                        {option.title}
-                      </span>
-                      <span className="mt-0.5 block text-[13px] leading-relaxed text-stone-400">
-                        {option.detail}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            {albumPolicy === "per_job" && (
-              <div className="mt-3">
-                <label
-                  htmlFor="album-name"
-                  className="text-[13px] font-medium text-stone-300"
-                >
-                  Album name
-                </label>
-                <input
-                  id="album-name"
-                  value={albumName}
-                  onChange={(event) => setAlbumName(event.currentTarget.value)}
-                  placeholder={defaultAlbumName || "Vacation 2026"}
-                  maxLength={120}
-                  className="mt-1.5 w-full rounded-[10px] border border-white/[0.1] bg-ink-900 px-3.5 py-2.5 text-sm text-stone-100 outline-none placeholder:text-stone-500 focus:border-photon-400/50 focus:ring-2 focus:ring-photon-400/20"
-                />
-              </div>
-            )}
-          </section>
-
-          <section className="mt-8">
+          <section className="mt-2 flex-1">
             <MediaFiles
               files={filtered}
+              onRemove={onRemove}
+              disabled={uploading}
               total={scan.mediaCount}
               resetKey={deferredQuery}
               search={
-                <label className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-white/[0.08] bg-ink-900 px-3 py-1.5 transition-colors focus-within:border-photon-400/45 focus-within:ring-2 focus-within:ring-photon-400/15 sm:w-56 sm:flex-none">
+                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-white/15 bg-ink-900 px-3 py-1.5 transition-colors focus-within:border-photon-400/45 focus-within:ring-2 focus-within:ring-photon-400/15 sm:w-72 sm:flex-none">
                   <Search className="size-3.5 shrink-0 text-stone-400" />
                   <input
                     value={query}
                     onChange={(event) => setQuery(event.currentTarget.value)}
                     placeholder="Search files"
-                    className="w-full bg-transparent text-[13px] text-stone-100 outline-none placeholder:text-stone-500"
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-stone-100 outline-none placeholder:text-stone-400"
                     aria-label="Search files"
                   />
-                </label>
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      className="cursor-pointer rounded text-stone-300 hover:text-white focus-visible:outline-2 focus-visible:outline-photon-400"
+                      onClick={() => setQuery("")}
+                    >
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
               }
               empty={
                 <p className="py-10 text-center text-sm text-stone-400">
-                  {query
-                    ? `No files match “${query}”.`
-                    : "No photos or videos found."}
+                  {!items && removedCount
+                    ? "All items removed. Undo a removal or add files to continue."
+                    : query
+                      ? `No files match “${query}”.`
+                      : "No photos or videos found."}
                 </p>
               }
             />
           </section>
 
-          <div className="sticky bottom-0 z-10 -mx-8 mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-ink-950/92 px-8 py-4 shadow-[0_-12px_32px_-16px_rgba(0,0,0,0.85)] backdrop-blur-md">
-            <div>
-              <p className="text-sm font-semibold tabular-nums text-stone-100">
-                {formatCount(scan.mediaCount)} items ready
+          <div className="sticky bottom-0 z-10 -mx-8 mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.1] bg-ink-950 px-8 py-4">
+            <div className="min-w-0 flex-1">
+              <p
+                role="status"
+                className="text-sm font-semibold tabular-nums text-stone-100"
+              >
+                {count} ready
               </p>
-              <p className="mt-0.5 text-[13px] text-stone-400">
-                {connected
-                  ? "We'll back these up in the background."
-                  : "Connect Google Photos to start the backup."}
-              </p>
+              {removedCount ? (
+                <div className="flex items-center gap-2 text-[13px] text-stone-300">
+                  {formatCount(removedCount)} removed
+                  <button
+                    type="button"
+                    onClick={onUndo}
+                    disabled={uploading}
+                    className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded px-1 font-medium text-photon-300 hover:bg-photon-400/10 focus-visible:outline-2 focus-visible:outline-photon-400"
+                  >
+                    <Undo2 className="size-3.5" /> Undo
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-0.5 text-[13px] text-stone-400">
+                  Removing items keeps the originals on your device.
+                </p>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onChooseFiles}
-                disabled={uploading}
-              >
-                <Images className="size-3.5" />
-                Add photos
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onChooseFolder}
-                disabled={uploading}
-              >
-                <FolderOpen className="size-3.5" />
-                Different folders
-              </Button>
+            <div className="flex items-center gap-2">
+              {cancel}
               {connected ? (
                 <Button
                   variant="primary"
                   onClick={() =>
-                    void onUpload(albumPolicy, albumName.trim() || null)
+                    void onUpload(
+                      albumPolicy,
+                      albumPolicy === "per_job"
+                        ? albumName.trim() || null
+                        : null,
+                    )
                   }
                   loading={uploading}
-                  disabled={scan.mediaCount === 0}
+                  disabled={!items}
                 >
-                  Upload {formatCount(scan.mediaCount)} items
+                  Upload {count}
                 </Button>
               ) : (
-                <Button variant="primary" onClick={onConnect}>
-                  Connect to upload
+                <Button variant="primary" onClick={onConnect} disabled={!items}>
+                  {expired ? "Reconnect to upload" : "Connect to upload"}
                 </Button>
               )}
             </div>

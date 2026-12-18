@@ -26,6 +26,7 @@ export function Backup({
   recoveredCount,
   onChooseFolder,
   onChooseFiles,
+  onCancel,
   onReview,
   onConnect,
   onActivity,
@@ -41,6 +42,7 @@ export function Backup({
   recoveredCount: number;
   onChooseFolder: () => void;
   onChooseFiles: () => void;
+  onCancel: () => void;
   onReview: () => void;
   onConnect: () => void;
   onActivity: () => void;
@@ -142,6 +144,9 @@ export function Backup({
           <p className="mt-2 text-[15px] text-stone-300">
             Nothing is uploading. We're counting photos and videos first.
           </p>
+          <Button className="mt-4" onClick={onCancel}>
+            Cancel
+          </Button>
           <div className="mt-6 space-y-2">
             {Array.from({ length: 6 }).map((_, index) => (
               <div
@@ -156,9 +161,14 @@ export function Backup({
 
       {!scanning && scan && (
         <section>
-          <h1 className="text-[32px] leading-tight text-stone-50">
-            Ready to back up
-          </h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-[32px] leading-tight text-stone-50">
+              {scan.mediaCount ? "Ready to back up" : "No items selected"}
+            </h1>
+            <Button variant="ghost" onClick={onCancel}>
+              Clear selection
+            </Button>
+          </div>
           <p
             className="mt-1.5 truncate font-mono text-[13px] text-stone-400"
             title={selectionLabel}
@@ -167,12 +177,12 @@ export function Backup({
           </p>
 
           <p className="mt-4 text-[15px] tabular-nums text-stone-200">
-            {formatCount(photos)} photos · {formatCount(videos)} videos ·{" "}
-            {formatBytes(scan.totalBytes)} · {formatCount(scan.directoryCount)}{" "}
-            folders
+            {formatCount(photos)} {photos === 1 ? "photo" : "photos"} ·{" "}
+            {formatCount(videos)} {videos === 1 ? "video" : "videos"} ·{" "}
+            {formatBytes(scan.totalBytes)}
           </p>
           <p className="mt-1 text-[13px] text-stone-400">
-            Includes subfolders. Nothing has uploaded yet.
+            Nothing has uploaded yet.
             {scan.partial &&
               " We're showing the first batch; choose a narrower folder for the rest."}
             {scan.skippedCount > 0 &&
@@ -189,6 +199,7 @@ export function Backup({
                     mediaType={file.mediaType}
                     absPath={file.absPath}
                     size={file.size}
+                    mtime={file.mtime}
                   />
                 </div>
               ))}
@@ -202,7 +213,8 @@ export function Backup({
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
             <Button variant="primary" onClick={onReview}>
-              Review {formatCount(scan.mediaCount)} items
+              Review {formatCount(scan.mediaCount)}{" "}
+              {scan.mediaCount === 1 ? "item" : "items"}
               <ArrowRight className="size-4" />
             </Button>
             <Button variant="secondary" onClick={onChooseFolder}>
@@ -211,7 +223,7 @@ export function Backup({
             </Button>
             <Button variant="ghost" onClick={onChooseFiles}>
               <Images className="size-4" />
-              Add photos
+              Add files
             </Button>
           </div>
         </section>
@@ -224,7 +236,7 @@ export function Backup({
               Back up your photos.
             </h1>
             <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-stone-300">
-              Choose folders or individual photos, or drop them anywhere in this
+              Choose folders, photos or videos, or drop them anywhere in this
               window. We'll show you exactly what will upload before anything
               leaves this computer.
             </p>
@@ -235,7 +247,7 @@ export function Backup({
               </Button>
               <Button variant="secondary" onClick={onChooseFiles}>
                 <Images className="size-4" />
-                Choose photos
+                Choose files
               </Button>
             </div>
             <p className="mt-6 border-t border-white/[0.06] pt-4 text-[13px] leading-relaxed text-stone-400">
@@ -281,7 +293,7 @@ export function Backup({
                   title: "Choose what to back up",
                   detail: scan
                     ? `${formatCount(scan.mediaCount)} items ready for review.`
-                    : "Pick folders or photos; nothing uploads until you review.",
+                    : "Pick folders or files. Nothing uploads until you review.",
                   state: scan ? "done" : connected ? "next" : "todo",
                   action: !scan ? (
                     <Button variant="ghost" size="sm" onClick={onChooseFolder}>

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { LayoutGrid, List } from "lucide-react";
+import { LayoutGrid, List, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { basename, formatCount, parentFolder } from "../lib/format";
 import { MediaTile } from "./MediaTile";
@@ -12,6 +12,7 @@ type FileEntry = {
   fileId?: string;
   mediaType: "image" | "video";
   size: number;
+  mtime?: number;
 };
 
 const GAP = 14;
@@ -147,6 +148,8 @@ export function MediaFiles<T extends FileEntry>({
   total,
   describe,
   search,
+  onRemove,
+  disabled,
   resetKey = "",
   empty,
 }: {
@@ -154,6 +157,8 @@ export function MediaFiles<T extends FileEntry>({
   total: number;
   describe?: (file: T) => Pick<MediaRowProps, "state" | "meta">;
   search?: ReactNode;
+  onRemove?: (path: string) => void;
+  disabled?: boolean;
   resetKey?: string;
   empty?: ReactNode;
 }) {
@@ -169,7 +174,7 @@ export function MediaFiles<T extends FileEntry>({
       >
         <div className="flex items-center gap-2">
           <h2 className="text-[14px] font-semibold text-stone-100">Files</h2>
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[12px] tabular-nums text-stone-300">
+          <span className="rounded-full bg-photon-400/15 px-2 py-0.5 text-[12px] font-medium tabular-nums text-photon-300">
             {search &&
               files.length !== total &&
               `${formatCount(files.length)} of `}
@@ -194,7 +199,7 @@ export function MediaFiles<T extends FileEntry>({
                 className={cn(
                   "grid size-8 cursor-pointer place-items-center rounded-[8px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-photon-400",
                   view === id
-                    ? "bg-ink-700 text-stone-50 ring-1 ring-white/[0.08]"
+                    ? "bg-ink-700 text-photon-400 ring-1 ring-white/[0.08]"
                     : "text-stone-400 hover:text-stone-200",
                 )}
               >
@@ -216,12 +221,41 @@ export function MediaFiles<T extends FileEntry>({
           }}
         >
           {files.slice(start, end).map((file, index) => {
+            const absPath = file.absPath;
             const props = {
               name: basename(file.path),
               parent: parentFolder(file.path),
               mediaType: file.mediaType,
-              absPath: file.absPath,
+              absPath,
               size: file.size,
+              mtime: file.mtime,
+              trailing:
+                onRemove && absPath ? (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${file.path} from backup`}
+                    title="Remove from this backup"
+                    disabled={disabled}
+                    onClick={(event) => {
+                      const row = event.currentTarget.closest("li");
+                      const next =
+                        row?.nextElementSibling ?? row?.previousElementSibling;
+                      const target =
+                        next?.querySelector("button") ??
+                        toolbar.current?.querySelector("input");
+                      target?.focus({ preventScroll: true });
+                      onRemove(absPath);
+                    }}
+                    className={cn(
+                      "grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-photon-400 disabled:opacity-50",
+                      view === "grid"
+                        ? "absolute top-2 right-2 bg-black/70 text-white ring-1 ring-white/20 hover:bg-black/90"
+                        : "text-stone-300 hover:bg-white/10 hover:text-stone-50",
+                    )}
+                  >
+                    <X className="size-4" />
+                  </button>
+                ) : undefined,
               ...describe?.(file),
             };
             return (
@@ -231,7 +265,7 @@ export function MediaFiles<T extends FileEntry>({
                 aria-setsize={files.length}
                 title={[file.path, props.meta].filter(Boolean).join(" · ")}
                 className={cn(
-                  "min-w-0",
+                  "min-w-0 scroll-mt-20 scroll-mb-24",
                   view === "list" && "border-b border-white/[0.05]",
                 )}
               >

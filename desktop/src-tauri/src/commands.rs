@@ -110,7 +110,7 @@ pub struct UploadRequest {
     #[serde(default)]
     pub paths: Vec<String>,
     #[serde(default)]
-    pub files: Vec<serde_json::Value>,
+    pub files: Option<Vec<serde_json::Value>>,
     #[serde(default = "default_album_policy")]
     pub album_policy: String,
     #[serde(default)]
@@ -322,6 +322,16 @@ mod tests {
         .expect("deserialize");
         assert_eq!(request.path.as_deref(), Some("/home/user/Pictures"));
         assert!(request.paths.is_empty());
+        assert!(request.files.is_none());
+    }
+
+    #[test]
+    fn empty_review_is_distinct_from_legacy_folder_scan() {
+        let request: UploadRequest = serde_json::from_value(json!({
+            "paths": ["/Pictures"], "files": []
+        }))
+        .unwrap();
+        assert_eq!(request.files, Some(vec![]));
     }
 
     #[test]
@@ -329,7 +339,7 @@ mod tests {
         let request = UploadRequest {
             path: None,
             paths: vec!["/a".into()],
-            files: Vec::new(),
+            files: None,
             album_policy: "timeline".into(),
             album_name: None,
             include_hidden: false,

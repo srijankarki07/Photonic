@@ -19,7 +19,7 @@ import os
 import sys
 import time
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PROTOCOL = 1
 
 

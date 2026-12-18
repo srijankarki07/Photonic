@@ -146,6 +146,7 @@ export interface JobFile {
   /** Stable identity; present on newer engines/events. */
   fileId?: string;
   absPath?: string;
+  mtime?: number;
   path: string;
   size: number;
   mediaType: MediaType;
