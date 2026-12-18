@@ -452,3 +452,10 @@ def test_source_files_are_untouched(
     assert after_stat.st_size == before_stat.st_size
     assert after_stat.st_mtime_ns == before_stat.st_mtime_ns
     assert sorted(item.name for item in tmp_path.iterdir()) == before_entries
+
+
+def test_empty_review_never_falls_back_to_scanning_folders(tmp_path: Path) -> None:
+    manager = JobManager(validation_wait=0)
+    with pytest.raises(EngineError) as caught:
+        manager.start_upload(paths=[str(_folder(tmp_path))], files=[], auth_data=AUTH)
+    assert caught.value.code == "no_media"

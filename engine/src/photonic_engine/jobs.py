@@ -412,7 +412,7 @@ class JobManager:
                 hint="Use timeline, per_job, or per_folder.",
             )
         validate_auth_data(auth_data)
-        if files:
+        if files is not None:
             file_jobs = _file_jobs_from_payload(files, max_files)
             if not file_jobs:
                 raise EngineError(
