@@ -171,6 +171,7 @@ class FileJob:
             "fileId": self.file_id,
             "path": self.path,
             "absPath": self.abs_path,
+            "mtime": self.mtime,
             "size": self.size,
             "mediaType": self.media_type,
             "state": self.state,

@@ -180,6 +180,7 @@ def test_start_upload_uses_reviewed_files_without_rescanning(
     final = _wait(manager, snapshot["id"])
 
     assert [item["path"] for item in final["files"]] == ["keep.jpg"]
+    assert final["files"][0]["mtime"] == keep.stat().st_mtime
     assert final["files"][0]["state"] == "completed"
 
 

@@ -1,6 +1,7 @@
 //! Local previews only. Originals never enter the webview for a file list.
 use gdk_pixbuf::{Pixbuf, glib};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use tauri::Manager;
 
 const SIDE: i32 = 384;
@@ -13,27 +14,90 @@ fn preview(path: &Path, allowed: impl FnOnce(&Path) -> bool) -> Option<Vec<u8>> 
         return None;
     }
     let metadata = path.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+    if !metadata.is_file() || metadata.len() == 0 {
         return None;
     }
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "mp4" | "mov" | "m4v" | "mkv" | "avi" | "wmv" | "mpg" | "mpeg" | "3gp" | "3g2" | "mts"
+        | "m2ts" | "ts" | "webm" | "vob" | "flv" => frame(&path),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic" | "heif" | "avif" | "tif"
+        | "tiff" | "jxl"
+            if metadata.len() <= MAX_BYTES =>
+        {
+            photo(&path)
+        }
+        _ => None,
+    }
+}
 
-    // Avoid handing videos, RAW files or unknown formats to image loaders.
-    let (format, width, height) = Pixbuf::file_info(&path)?;
+// The system FFmpeg can also read the first frame of local videos and images
+// with no installed GTK loader. Limit probing, codec threads and wall time.
+// Exclude network protocols, playlists, image sequences and external tracks.
+fn frame(path: &Path) -> Option<Vec<u8>> {
+    const FORMATS: &str = concat!(
+        "mov,matroska,avi,asf,mpeg,mpegts,flv,webp_pipe,jpeg_pipe,",
+        "png_pipe,bmp_pipe,tiff_pipe,gif,jpegxl_pipe,heif"
+    );
+    let output = Command::new("/usr/bin/timeout")
+        .env_clear()
+        .args([
+            "-s",
+            "KILL",
+            "6s",
+            "/usr/bin/ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+        ])
+        .args(["-protocol_whitelist", "file", "-format_whitelist", FORMATS])
+        .args(["-threads", "1", "-max_pixels", &MAX_PIXELS.to_string()])
+        .args(["-probesize", "4194304", "-analyzeduration", "3000000"])
+        .arg("-i")
+        .arg(path)
+        .args(["-map", "0:v:0", "-frames:v", "1", "-filter_threads", "1"])
+        .args([
+            "-vf",
+            &format!("scale={SIDE}:{SIDE}:force_original_aspect_ratio=decrease"),
+        ])
+        .args(["-threads", "1", "-f", "mjpeg", "pipe:1"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    (output.status.success() && output.stdout.starts_with(&[0xff, 0xd8])).then_some(output.stdout)
+}
+
+fn photo(path: &Path) -> Option<Vec<u8>> {
+    let Some((format, width, height)) = Pixbuf::file_info(path) else {
+        return frame(path);
+    };
+    if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MAX_PIXELS {
+        return None;
+    }
     if !matches!(
         format.name()?.as_str(),
-        "jpeg" | "png" | "webp" | "gif" | "bmp"
-    ) || width <= 0
-        || height <= 0
-        || i64::from(width) * i64::from(height) > MAX_PIXELS
-    {
-        return None;
+        "jpeg"
+            | "png"
+            | "webp"
+            | "gif"
+            | "bmp"
+            | "heic"
+            | "heif"
+            | "avif"
+            | "heif/avif"
+            | "tiff"
+            | "jxl"
+    ) {
+        return frame(path);
     }
     let side = SIDE.min(width.max(height));
-    let scaled = Pixbuf::from_file_at_scale(&path, side, side, true).ok()?;
+    let Ok(scaled) = Pixbuf::from_file_at_scale(path, side, side, true) else {
+        return frame(path);
+    };
     scaled
         .apply_embedded_orientation()?
         .save_to_bufferv("jpeg", &[("quality", "83")])
         .ok()
+        .or_else(|| frame(path))
 }
 
 #[tauri::command]
@@ -56,6 +120,21 @@ mod tests {
     use super::*;
     use gdk_pixbuf::Colorspace;
     use std::io::{Cursor, Write};
+
+    #[test]
+    #[ignore = "requires PHOTONIC_TEST_MEDIA with local test images and a video"]
+    fn common_formats_produce_bounded_jpegs() {
+        let dir = std::env::var("PHOTONIC_TEST_MEDIA").unwrap();
+        for extension in [
+            "heic", "heif", "avif", "webp", "jxl", "tiff", "jpg", "png", "gif", "bmp", "mp4",
+        ] {
+            let path = Path::new(&dir).join(format!("test.{extension}"));
+            let data = preview(&path, |_| true).unwrap_or_else(|| panic!("{extension}"));
+            assert!(data.starts_with(&[0xff, 0xd8]));
+            let image = Pixbuf::from_read(Cursor::new(data)).unwrap();
+            assert!(image.width().max(image.height()) <= SIDE);
+        }
+    }
 
     #[test]
     fn preview_requires_scope_and_scales_large_images_without_writing_them() {
